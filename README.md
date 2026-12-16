@@ -4,6 +4,18 @@ A customisable start page for **Visual Studio 2026** (and 2022). It's in the spi
 
 ![icon](src/UltimateStartPage/Resources/Icon.png)
 
+## Origin
+
+Vibe coded in [https://claude.ai](Claude) to be an up-to-date version of other similar projects that had fallen into obsolescence / lack of maintenance,
+and were thus not compatible with later Visual Studio versions.
+
+It all started with the prompt:
+
+> I would like a Visual Studio extension that supports the latest versions (2022+) that combines the features of BetterStartPage (https://marketplace.visualstudio.com/items?itemName=Danielku15.BetterStartPage)
+> and StartPage+ (https://marketplace.visualstudio.com/items?itemName=YannDuran.StartPagePlus)
+
+More features to come as I think of / need them :wink: - suggestions and/or contributions welcome.
+
 ## Features
 
 - **Your own sections.** Add, rename, collapse, reorder and delete cards of links.
