@@ -50,11 +50,11 @@ Tests: `dotnet test tests/UltimateStartPage.Core.Tests` (or use Test Explorer).
 
 ### First-build notes
 
-This project was written without access to a Windows build machine. The Core library and its 63 tests compile and pass. The VSIX project has not yet been compiled against the real VS SDK. If the first build fails, these are the likely spots:
+This project was written without access to a Windows build machine. The Core library and its tests compile and pass. The VSIX project now builds against VS 2022/2026 SDK packages (versions pinned), but hasn't been run in VS yet. If a build fails, these are the likely spots:
 
 | Where | What to check |
 |---|---|
-| `UltimateStartPage.csproj` | Package versions float (`17.*`, `16.*`). Pin them to what restores, e.g. the versions the *VSIX Project w/Command (Community)* template uses. |
+| `UltimateStartPage.csproj` | Package versions are pinned to what restored (Toolkit 17.0.551, BuildTools 17.14.2142, VSCT 16.0.29.14). Bump them deliberately. |
 | `ToolWindows/Converters.cs`, `StartPageWindow.cs`, `VSCommandTable.vsct` | Image monikers `Home` and `Link`. If either isn't in your SDK's `KnownMonikers`/`KnownImageIds`, swap it for any other, e.g. `Solution` or `Document`. |
 | `Services/VsShellActions.cs` | The canonical name of the *Clone repository* command. The code tries several names; add yours if none of them match. |
 | `UltimateStartPagePackage.cs` | `VS.Events.SolutionEvents` signatures come from Community.VisualStudio.Toolkit. Adjust them if a newer toolkit changed them. |

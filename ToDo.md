@@ -25,9 +25,17 @@ Suggested starting point: the multi-instance overwrite fix (with the file watche
   - [ ] Left on the UI thread: the dialog's Folder…/File… buttons check the current target to pick a starting folder. The Windows file dialog then blocks on an unreachable share anyway.
   - [ ] An unreachable share can still take ~30 s to answer. The UI stays responsive, but clicking a link gives no feedback meanwhile. Consider a "checking…" state or a timeout.
   - [ ] Follow-up: `DiskChecks_NeverRunOnTheCallersThread` covers the view model only. Moving `JsonLayoutStore` and `VsRecentItemsReader` onto the thread pool has no test, because a real file read can't be observed that way.
-- [ ] **Get the VSIX building, then add CI.** Pin the floating `17.*`/`16.*` package versions, then add a GitHub Actions job on `windows-latest` that runs msbuild, the tests, and uploads the `.vsix`.
-  - [ ] Unconfirmed: none of the VSIX-side changes made since the initial version have been compiled. That's `UltimateStartPagePackage.OnBeginShutdown`, `StartPageControl.OnIsVisibleChanged`, the `LinkEditorDialog` disk check and `VsLinkLauncher.OpenAsync`. The VS threading analyzers may also flag some of them.
-  - [ ] Follow-up: the README's "First-build notes" still says "63 tests"; there are now 97. Update it, or drop the count so it can't go stale.
+- [ ] **Get the VSIX building, then add CI.** Done: the VSIX builds with VS 18's MSBuild and produces a `.vsix`, the 97 tests pass, and the package versions are pinned (Toolkit 17.0.551, BuildTools 17.14.2142, VSCT 16.0.29.14). CI added in `.github/workflows/ci.yml`: `build` job (msbuild, tests, `.vsix` artifact) on pushes and PRs, and a separate `deploy` job that only runs on pushes to `main` or `rc/**` and publishes the `.vsix` as a GitHub release (a prerelease for `rc/**`).
+  - [x] The VSIX-side changes (`OnBeginShutdown`, `StartPageControl.OnIsVisibleChanged`, `LinkEditorDialog` disk check, `VsLinkLauncher.OpenAsync`) now compile. The analyzers flagged `VsLinkLauncher`'s private helpers (VSTHRD010); fixed with `await SwitchToMainThreadAsync()` at the start of each.
+  - [ ] Unconfirmed: the workflow has never run. Push it and check it builds on the `windows-latest` runner (VS 2022, not VS 18 as here), that the test-results glob finds the `.trx`, and that `gh release create` works (needs Actions to have write permission for contents).
+  - [ ] Unconfirmed: the `snitch` (transitive dependency) and `dotnet-consolidate` steps in `ci-build.yml` have never run against this solution. `snitch` runs after Restore because it needs `project.assets.json`. It may flag packages in the VSIX project; if so, fix the references rather than dropping the step.
+  - NuGet is deliberately not in `dependabot.yml` (only GitHub Actions): package upgrades are done in VS along with any code changes they need.
+  - [ ] Follow-up: deploy only creates a GitHub release. Publishing to the VS Marketplace needs a PAT secret and a `publishManifest.json`, e.g. via `VsixPublisher.exe`.
+  - [ ] Follow-up: the release version comes from `Directory.Build.props`, but the `.vsix` version comes from `source.extension.vsixmanifest` (both 1.0.0). Keep them in step, or stamp the manifest in CI.
+  - [ ] Follow-up: the `.vsix` isn't signed.
+  - [ ] Unconfirmed: the built `.vsix` hasn't been installed and run in VS. Install it in the experimental instance and click through the page.
+  - [ ] Follow-up: remaining build warnings: CVSTK001/002 (`VSCommandTable.vsct` should include `VSGlobals.vsct`) and VSSDK006 (null checks on `GetService` in `UltimateStartPagePackage.cs`, lines ~152, 164, 193).
+  - [x] The README's test count was stale; removed the number so it can't go stale.
 
 ## 2. Make shared layouts work across machines
 

@@ -96,6 +96,8 @@ namespace UltimateStartPage.Services
 
         private async Task OpenSolutionOrProjectAsync(string path)
         {
+            await _joinableTaskFactory.SwitchToMainThreadAsync();
+
             var solution = await GetRequiredServiceAsync<SVsSolution, IVsSolution>();
 
             // Opening a project file directly makes VS create a temporary solution around it, as File > Open does.
@@ -106,6 +108,8 @@ namespace UltimateStartPage.Services
 
         private async Task OpenFolderAsync(string path)
         {
+            await _joinableTaskFactory.SwitchToMainThreadAsync();
+
             var solution = await GetRequiredServiceAsync<SVsSolution, IVsSolution>();
 
             if (solution is IVsSolution7 folderAware)
