@@ -3,7 +3,7 @@ run-name: CIBuild_${{ github.event_name }}_${{ github.ref_name }}_${{ github.run
 
 env:
   PRODUCT_NAME: UltimateStartPage
-  PRODUCT_VERSION: 1.0
+  PRODUCT_VERSION: '1.0'
   PRIMARY_BRANCH_NAME: main
   DOTNET_VERSION: 8.0.x
   BUILD_CONFIG: Release
@@ -31,8 +31,75 @@ permissions:
   contents: read
 
 jobs:
+  ##########################################################
+  ## Pipeline Configuration and Setup
+  ## Works out what this run should do and the version everything is built and published as, once, so every job agrees.
+  setup:
+    name: Setup Pipeline
+
+    runs-on: ubuntu-latest
+
+    outputs:
+      product_version: ${{ steps.config.outputs.product_version }}
+      build_version: ${{ steps.config.outputs.build_version }}
+      should_release: ${{ steps.config.outputs.should_release }}
+      release_is_prerelease: ${{ steps.config.outputs.release_is_prerelease }}
+      should_publish: ${{ steps.config.outputs.should_publish }}
+
+    steps:
+    - name: Evaluate pipeline configuration
+      id: config
+      run: |
+        # The ref and event name are read from the environment, not expanded into the script (branch names are untrusted)
+        is_push=false
+        is_primary_branch=false
+        is_release_candidate_branch=false
+
+        if [ "$GITHUB_EVENT_NAME" == "push" ]; then is_push=true; fi
+        if [ "$GITHUB_REF" == "refs/heads/$PRIMARY_BRANCH_NAME" ]; then is_primary_branch=true; fi
+        if [[ "$GITHUB_REF" == refs/heads/$BRANCH_PREFIX_RELEASE_CANDIDATE* ]]; then is_release_candidate_branch=true; fi
+
+        # GitHub release: pushes to the primary branch, or to a release candidate branch (as a prerelease)
+        should_release=false
+        release_is_prerelease=false
+        if $is_push && $is_primary_branch; then
+          should_release=true
+        elif $is_push && $is_release_candidate_branch; then
+          should_release=true
+          release_is_prerelease=true
+        fi
+
+        # Visual Studio Marketplace: primary branch only
+        should_publish=false
+        if $is_push && $is_primary_branch; then
+          should_publish=true
+        fi
+
+        # Version: <product>.<yyjjj>.<run number><run attempt>, e.g. 1.0.26351.421. Always increases, even if the workflow is
+        # renamed and run_number restarts. Each segment must stay below 65535 if it ends up in an assembly version.
+        build_date=$(date -u +%y%j)
+        build_version="${PRODUCT_VERSION}.${build_date}.${GITHUB_RUN_NUMBER}${GITHUB_RUN_ATTEMPT}"
+
+        {
+          echo "product_version=${PRODUCT_VERSION}"
+          echo "build_version=${build_version}"
+          echo "should_release=${should_release}"
+          echo "release_is_prerelease=${release_is_prerelease}"
+          echo "should_publish=${should_publish}"
+        } >> "$GITHUB_OUTPUT"
+
+        cat "$GITHUB_OUTPUT"
+
+
+  ##########################################################
+  ## Build and test
   build:
+    name: Build and Test
+
+    needs: setup
+
     runs-on: windows-latest
+
     steps:
       - uses: actions/checkout@v7
 
@@ -56,11 +123,30 @@ jobs:
       - name: Verify Package Transitive Dependencies
         run: snitch "${{ env.PRODUCT_NAME }}.sln"
 
+      # The VSIX version comes from the manifest. Vsix.Version (source.extension.cs) mirrors it and is logged at load time.
+      - name: Stamp version
+        shell: pwsh
+        env:
+          BUILD_VERSION: ${{ needs.setup.outputs.build_version }}
+        run: |
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          $edits = @(
+            @{ Path = 'src/${{ env.PRODUCT_NAME }}/source.extension.vsixmanifest'; Pattern = '(<Identity\s[^>]*?Version=")[^"]*(")' },
+            @{ Path = 'src/${{ env.PRODUCT_NAME }}/source.extension.cs'; Pattern = '(public const string Version = ")[^"]*(")' }
+          )
+          foreach ($edit in $edits) {
+            $path = (Resolve-Path $edit.Path).Path
+            $old = [System.IO.File]::ReadAllText($path)
+            $new = $old -replace $edit.Pattern, "`${1}$env:BUILD_VERSION`$2"
+            if ($new -eq $old) { throw "Version not found in $($edit.Path)" }
+            [System.IO.File]::WriteAllText($path, $new, $utf8)
+          }
+
       - name: Build
-        run: msbuild ${{ env.PRODUCT_NAME }}.sln -p:Configuration=${{ env.BUILD_CONFIG }} -v:m -nologo
+        run: msbuild ${{ env.PRODUCT_NAME }}.sln -p:Configuration=${{ env.BUILD_CONFIG }} -p:InformationalVersion=${{ needs.setup.outputs.build_version }} -v:m -nologo
 
       - name: Test
-        run: dotnet test tests/${{ env.PRODUCT_NAME }}.Core.Tests -c ${{ env.BUILD_CONFIG }} --no-restore --logger "trx;LogFileName=test-results.trx"
+        run: dotnet test tests/${{ env.PRODUCT_NAME }}.Core.Tests -c ${{ env.BUILD_CONFIG }} --no-build --logger "trx;LogFileName=test-results.trx"
 
       - name: Upload test results
         if: always()
@@ -74,19 +160,30 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: vsix
-          path: src/UltimateStartPage/bin/${{ env.BUILD_CONFIG }}/*.vsix
+          path: src/${{ env.PRODUCT_NAME }}/bin/${{ env.BUILD_CONFIG }}/*.vsix
           if-no-files-found: error
 
-  # Publishes the VSIX built above as a GitHub release. Only runs for pushes to main or a release
-  # candidate branch (rc/*); pull requests and other branches just build and test.
+
+  ##########################################################
+  ## Create a GitHub release (a prerelease for rc/* branches)
   deploy:
-    needs: build
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/'))
-    runs-on: windows-latest
+    name: Create GitHub Release
+    if: needs.setup.outputs.should_release == 'true'
+
+    needs:
+      - setup
+      - build
+
+    runs-on: ubuntu-latest
+
     permissions:
       contents: write
+
     env:
       GH_TOKEN: ${{ github.token }}
+      BUILD_VERSION: ${{ needs.setup.outputs.build_version }}
+      IS_PRERELEASE: ${{ needs.setup.outputs.release_is_prerelease }}
+
     steps:
       - uses: actions/checkout@v7
 
@@ -95,13 +192,43 @@ jobs:
           name: vsix
           path: vsix
 
-      - name: Publish GitHub release
-        shell: pwsh
+      - name: Create GitHub release
         run: |
-          $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
-          $isRc = $env:GITHUB_REF -like 'refs/heads/rc/*'
-          $tag = if ($isRc) { "v$version-rc.$env:GITHUB_RUN_NUMBER" } else { "v$version-build.$env:GITHUB_RUN_NUMBER" }
-          $flags = @()
-          if ($isRc) { $flags += '--prerelease' }
-          gh release create $tag (Get-ChildItem vsix -Filter *.vsix).FullName `
-            --target $env:GITHUB_SHA --title $tag --generate-notes @flags
+          flags=()
+          if [ "$IS_PRERELEASE" == "true" ]; then flags+=(--prerelease); fi
+
+          gh release create "v${BUILD_VERSION}" vsix/*.vsix \
+            --target "$GITHUB_SHA" --title "Release ${BUILD_VERSION}" --generate-notes "${flags[@]}"
+
+
+  ##########################################################
+  ## Publish to the Visual Studio Marketplace, after the GitHub release
+  ## Uses trusted publishing (OIDC, no PAT). The Marketplace policy must match this repo and this workflow file name.
+  publish:
+    name: Publish to Visual Studio Marketplace
+    if: needs.setup.outputs.should_publish == 'true'
+
+    needs:
+      - setup
+      - deploy
+
+    runs-on: windows-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+          path: vsix
+
+      - name: Publish to Visual Studio Marketplace
+        uses: madskristensen/publish-marketplace@v2
+        with:
+          extension-file: vsix/${{ env.PRODUCT_NAME }}.vsix
+          publish-manifest-file: publishManifest.json
+          oidc: true
